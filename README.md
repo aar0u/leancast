@@ -29,7 +29,7 @@ Phone app --SSDP--> discovers  Phone app --SOAP SetAVTransportURI--> LeanCast
   Matroska, HTTP-FLV (best effort), HTTP↔HTTPS redirects, cleartext LAN URLs.
 - **TV-native controls & OSD**: OK = pause/resume, ◀ ▶ = seek with an
   **escalating fast-forward ladder (10 s → 5 min while held)**, ▼ = cycle
-  **playback speed (0.75x / 1.0x / 1.25x / 1.5x / 2.0x)**, ▲ = reveal OSD,
+  **playback speed (0.75x / 1.0x / 1.25x / 1.5x / 1.75x / 2.0x)**, ▲ = reveal OSD,
   Back = exit; on-screen HUD with live progress bar, media title, and
   seek/speed feedback in English or Chinese.
 - **Lean & private**: lighter than the stock TV launcher (see below); zero
@@ -91,7 +91,7 @@ You can rename the receiver, switch UI language, and enable **Start on boot** in
 | :--- | :--- |
 | OK | Pause / resume |
 | Left / Right | Seek on VOD; hold for escalating steps (10 s → 5 min) |
-| Down | Cycle VOD speed: 1.0x → 1.25x → 1.5x → 2.0x → 0.75x → 1.0x |
+| Down | Cycle VOD speed: 1.0x → 1.25x → 1.5x → 1.75x → 2.0x → 0.75x → 1.0x |
 | Up | Reveal time / progress without changing playback |
 | Back | Stop and exit playback |
 
