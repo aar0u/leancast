@@ -31,13 +31,14 @@ class PlaybackSpeedTest {
     }
 
     @Test
-    fun `policy cycles 1_0 to 1_25 to 1_5 to 2_0 to 0_75 and back to 1_0`() {
+    fun `policy cycles through all speeds and back to 1_0`() {
         var speed = PlaybackSpeedPolicy.DEFAULT_SPEED
-        val visited = (1..5).map {
+        val visited = (1..6).map {
             speed = PlaybackSpeedPolicy.nextSpeed(speed)
             speed
         }
-        assertEquals(listOf(1.25f, 1.5f, 2.0f, 0.75f, 1.0f), visited)
+        assertEquals(listOf(1.25f, 1.5f, 1.75f, 2.0f, 0.75f, 1.0f), visited)
+        assertEquals(1.75f, PlaybackSpeedPolicy.parseExplicitUpnpSpeed("1.75") ?: -1f, 0.001f)
     }
 
     @Test
@@ -52,6 +53,7 @@ class PlaybackSpeedTest {
         assertEquals(1.25f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)
         assertEquals(1.25f, port.appliedSpeed, 0.001f)
         assertEquals(1.5f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)
+        assertEquals(1.75f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)
         assertEquals(2.0f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)
         assertEquals(0.75f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)
         assertEquals(1.0f, session.cyclePlaybackSpeed() ?: -1f, 0.001f)

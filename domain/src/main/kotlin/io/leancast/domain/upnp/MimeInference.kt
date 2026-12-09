@@ -11,6 +11,14 @@ object MimeInference {
     const val HLS: String = "application/vnd.apple.mpegurl"
     const val DASH: String = "application/dash+xml"
 
+    fun isImage(uri: String, metadata: String?): Boolean {
+        val path = uri.substringBefore('?').substringBefore('#')
+        return listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
+            .any { path.endsWith(it, ignoreCase = true) } ||
+            metadata?.contains("object.item.imageItem", ignoreCase = true) == true ||
+            metadata?.contains("http-get:*:image/", ignoreCase = true) == true
+    }
+
     fun guessMimeType(uri: String?): String? {
         if (uri == null) return null
         return when {
