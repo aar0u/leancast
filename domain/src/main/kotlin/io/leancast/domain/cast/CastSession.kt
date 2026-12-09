@@ -89,6 +89,8 @@ class CastSession(
         private set
     @Volatile var lastError: String? = null
         private set
+    @Volatile var endedNaturally: Boolean = false
+        private set
 
     /** Monotonically incremented on every [setUri] so stale async player callbacks are ignored. */
     private var generation: Long = 0L
@@ -146,6 +148,7 @@ class CastSession(
             currentMetaData = currentUri?.let { metaData }
             currentTitle = currentMetaData?.let { DidlParser.extractTitle(it) }
             lastError = null
+            endedNaturally = false
             resetPlaybackSpeedLocked()
             resetElapsedLocked()
             state = TransportState.NO_MEDIA_PRESENT
@@ -168,6 +171,7 @@ class CastSession(
                 else -> {
                     val uri = currentUri ?: return
                     lastError = null
+                    endedNaturally = false
                     port.prepareAndPlay(uri)
                     resetElapsedLocked()
                     markElapsedRunningLocked()
@@ -209,6 +213,7 @@ class CastSession(
                 else -> {
                     val uri = currentUri ?: return
                     lastError = null
+                    endedNaturally = false
                     port.prepareAndPlay(uri)
                     resetElapsedLocked()
                     markElapsedRunningLocked()
@@ -223,6 +228,7 @@ class CastSession(
     fun stop() {
         val next = synchronized(lock) {
             port.stop()
+            endedNaturally = false
             resetElapsedLocked()
             state = TransportState.STOPPED
             state
@@ -315,6 +321,7 @@ class CastSession(
             if (expectedGeneration != null && expectedGeneration != generation) return
             if (state != TransportState.STOPPED && state != TransportState.NO_MEDIA_PRESENT) {
                 port.stop()
+                endedNaturally = true
                 resetElapsedLocked()
                 state = TransportState.STOPPED
                 state
@@ -331,6 +338,7 @@ class CastSession(
         val next: TransportState? = synchronized(lock) {
             if (expectedGeneration != null && expectedGeneration != generation) return
             lastError = reason?.takeIf { it.isNotBlank() } ?: "PLAYBACK_ERROR"
+            endedNaturally = false
             if (state != TransportState.STOPPED) {
                 port.stop()
                 resetElapsedLocked()

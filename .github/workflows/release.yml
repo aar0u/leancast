@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -30,62 +32,18 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Resolve version from tag
+      - name: Build debug APK
         run: |
-          VERSION_NAME="${GITHUB_REF_NAME#v}"
-          VERSION_CODE="${GITHUB_RUN_NUMBER}"
-          if [[ "$VERSION_NAME" == *-* ]]; then
-            IS_PRERELEASE="true"
-          else
-            IS_PRERELEASE="false"
-          fi
-          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          echo "IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_ENV"
-          echo "Releasing version $VERSION_NAME (code $VERSION_CODE, prerelease=$IS_PRERELEASE)"
-
-      - name: Build release APK
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          ./gradlew :domain:test :app:testDebugUnitTest assembleRelease --no-daemon
-          APK_FILE="LeanCast-${VERSION_NAME}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_FILE"
-          APK_SHA256="$(sha256sum "$APK_FILE" | awk '{print $1}')"
-          PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
-          if [[ -n "$PREV_TAG" ]]; then
-            CHANGELOG="$(git log "${PREV_TAG}..HEAD" --pretty=format:'- %s' --no-merges)"
-          else
-            CHANGELOG="Release v${VERSION_NAME}"
-          fi
-          export APK_FILE APK_SHA256 CHANGELOG
-          python3 - <<'PY'
-          import json, os
-          manifest = {
-              "version": os.environ["VERSION_NAME"],
-              "changelog": os.environ.get("CHANGELOG", "").strip() or f"Release v{os.environ['VERSION_NAME']}",
-              "assets": {
-                  "android-universal": {
-                      "file": os.environ["APK_FILE"],
-                      "sha256": os.environ["APK_SHA256"],
-                  }
-              },
-          }
-          with open("latest.json", "w", encoding="utf-8") as f:
-              json.dump(manifest, f, ensure_ascii=False, indent=2)
-              f.write("\n")
-          PY
-          ls -lh "$APK_FILE" latest.json
-          cat latest.json
+          ./gradlew :domain:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk LeanCast-debug.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: build-${{ github.run_id }}-${{ github.run_attempt }}
+          target_commitish: ${{ github.sha }}
+          name: LeanCast build ${{ github.run_number }}
           generate_release_notes: true
-          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
-          files: |
-            LeanCast-*.apk
-            latest.json
+          prerelease: false
+          files: LeanCast-debug.apk
+          fail_on_unmatched_files: true

@@ -6,6 +6,10 @@ package io.leancast.domain.cast
  */
 object PlayerLaunchPolicy {
 
+    fun shouldFinishIdle(state: TransportState?, hasUri: Boolean, endedNaturally: Boolean = false): Boolean =
+        state == null || (state == TransportState.STOPPED && !endedNaturally) ||
+            (state == TransportState.NO_MEDIA_PRESENT && !hasUri)
+
     /**
      * Returns true when transitioning to [state] should bring the player
      * activity to the foreground.

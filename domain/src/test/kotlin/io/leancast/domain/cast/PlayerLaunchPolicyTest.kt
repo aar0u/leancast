@@ -28,4 +28,13 @@ class PlayerLaunchPolicyTest {
         assertFalse(PlayerLaunchPolicy.shouldSurfacePlayer(TransportState.TRANSITIONING, playerVisible = true))
         assertFalse(PlayerLaunchPolicy.shouldSurfacePlayer(TransportState.PLAYING, playerVisible = true))
     }
+
+    @Test
+    fun `keep player open while a new URI is waiting to play`() {
+        assertFalse(PlayerLaunchPolicy.shouldFinishIdle(TransportState.NO_MEDIA_PRESENT, hasUri = true))
+        assertFalse(PlayerLaunchPolicy.shouldFinishIdle(TransportState.TRANSITIONING, hasUri = true))
+        assertTrue(PlayerLaunchPolicy.shouldFinishIdle(TransportState.NO_MEDIA_PRESENT, hasUri = false))
+        assertTrue(PlayerLaunchPolicy.shouldFinishIdle(TransportState.STOPPED, hasUri = true))
+        assertFalse(PlayerLaunchPolicy.shouldFinishIdle(TransportState.STOPPED, hasUri = true, endedNaturally = true))
+    }
 }

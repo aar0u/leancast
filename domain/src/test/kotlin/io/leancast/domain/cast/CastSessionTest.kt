@@ -2,6 +2,7 @@ package io.leancast.domain.cast
 
 import io.leancast.domain.upnp.UpnpService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -188,6 +189,9 @@ class CastSessionTest {
         assertEquals(TransportState.PLAYING, session.state)
         session.onPlayerEnded(newGen)
         assertEquals(TransportState.STOPPED, session.state)
+        assertTrue(session.endedNaturally)
+        session.stop()
+        assertFalse(session.endedNaturally)
     }
 
     @Test
