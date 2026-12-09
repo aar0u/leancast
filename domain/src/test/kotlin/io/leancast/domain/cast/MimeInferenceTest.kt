@@ -44,4 +44,12 @@ class MimeInferenceTest {
         assertEquals(null, MimeInference.guessMimeType("http://x.example/v.flv"))
         assertEquals(null, MimeInference.guessMimeType("https://x.example/stream"))
     }
+
+    @Test
+    fun `images use extension or didl metadata`() {
+        assertEquals(true, MimeInference.isImage("http://host/photo.JPG?token=1", null))
+        assertEquals(true, MimeInference.isImage("http://host/media/42", "<upnp:class>object.item.imageItem.photo</upnp:class>"))
+        assertEquals(true, MimeInference.isImage("http://host/media/42", """<res protocolInfo="http-get:*:image/png:*"/>"""))
+        assertEquals(false, MimeInference.isImage("http://host/movie.mp4?cover=photo.jpg", null))
+    }
 }

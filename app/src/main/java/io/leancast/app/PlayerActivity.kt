@@ -1,5 +1,6 @@
 package io.leancast.app
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -28,8 +29,10 @@ import androidx.media3.ui.PlayerView
 import io.leancast.domain.cast.CastSession
 import io.leancast.domain.cast.OsdFormatter
 import io.leancast.domain.cast.PendingSeekTracker
+import io.leancast.domain.cast.PlayerLaunchPolicy
 import io.leancast.domain.cast.SeekStepPolicy
 import io.leancast.domain.cast.TransportState
+import io.leancast.domain.upnp.MimeInference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,6 +51,7 @@ import java.util.Locale
 class PlayerActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
+    private lateinit var imageView: ImageView
     private lateinit var topBar: LinearLayout
     private lateinit var topLiveBadge: LinearLayout
     private lateinit var topTitleView: TextView
@@ -135,10 +139,8 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Leaves the player only if no new cast materialised within the grace window. */
     private val finishIfStillIdle = Runnable {
-        when (CastBus.session?.state) {
-            null, TransportState.NO_MEDIA_PRESENT -> finish()
-            else -> Unit
-        }
+        val session = CastBus.session
+        if (PlayerLaunchPolicy.shouldFinishIdle(session?.state, session?.currentUri != null)) finish()
     }
 
     private val sessionListener = CastSession.Listener { state ->
@@ -155,17 +157,33 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyTransportState(state: TransportState?, fromLiveTransition: Boolean) {
+        val isImage = isCurrentImage()
+        val image = CastBus.port?.currentImage
+        if (isImage) {
+            if (image != null) {
+                imageView.setImageBitmap(image)
+            }
+            imageView.visibility = View.VISIBLE
+        } else {
+            imageView.setImageBitmap(null)
+            imageView.visibility = View.GONE
+        }
         val previous = lastRenderedState
         lastRenderedState = state
         when (state) {
             // A sender switching source does SetAVTransportURI + Play back to
             // back, so NO_MEDIA_PRESENT is transient. Finishing straight away
             // tore this activity down while audio kept playing.
-            null, TransportState.STOPPED -> {
+            null -> {
                 cancelPendingSeek()
                 finish()
             }
             TransportState.NO_MEDIA_PRESENT -> {
+                cancelPendingSeek()
+                if (CastBus.session?.currentUri == null) scheduleIdleFinish()
+                else ui.removeCallbacks(finishIfStillIdle)
+            }
+            TransportState.STOPPED -> {
                 cancelPendingSeek()
                 scheduleIdleFinish()
             }
@@ -175,8 +193,10 @@ class PlayerActivity : AppCompatActivity() {
                 updateKeepScreenOn(keepOn = false)
                 hideCenterPillImmediately() // Unobstructed center frame while paused!
                 oledDimmed = false
-                showOsdBars(persistent = true)
-                scheduleOledPauseDim()
+                if (!isImage) {
+                    showOsdBars(persistent = true)
+                    scheduleOledPauseDim()
+                }
             }
             TransportState.PLAYING -> {
                 cancelPendingSeek()
@@ -185,10 +205,10 @@ class PlayerActivity : AppCompatActivity() {
                 cancelOledPauseDim()
                 updateKeepScreenOn(keepOn = true)
                 attachPlayerIfMissing()
-                showOsdBars(persistent = false)
+                if (!isImage) showOsdBars(persistent = false)
                 // Only flash "Resumed" when returning from PAUSED_PLAYBACK;
                 // initial TRANSITIONING -> PLAYING fades cleanly into video.
-                if (fromLiveTransition && previous == TransportState.PAUSED_PLAYBACK) {
+                if (!isImage && fromLiveTransition && previous == TransportState.PAUSED_PLAYBACK) {
                     showCenterMessage(
                         iconRes = R.drawable.ic_osd_play,
                         iconTint = Color.parseColor("#38BDF8"),
@@ -207,10 +227,21 @@ class PlayerActivity : AppCompatActivity() {
                 cancelOledPauseDim()
                 updateKeepScreenOn(keepOn = true)
                 attachPlayerIfMissing()
-                showOsdBars(persistent = true)
-                showBufferingMessage(CastBus.session?.currentTitle ?: "")
+                if (isImage) {
+                    hideCenterPillImmediately()
+                } else {
+                    showOsdBars(persistent = true)
+                    showBufferingMessage(CastBus.session?.currentTitle ?: "")
+                }
             }
         }
+        if (isImage) hideOsdBarsImmediately()
+    }
+
+    private fun isCurrentImage(): Boolean {
+        val session = CastBus.session ?: return false
+        val uri = session.currentUri ?: return false
+        return MimeInference.isImage(uri, session.currentMetaData)
     }
 
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -245,6 +276,16 @@ class PlayerActivity : AppCompatActivity() {
             isFocusable = false
         }
         root.addView(playerView)
+        imageView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        root.addView(imageView)
 
         topBar = buildTopBar()
         centerPill = buildCenterPill()
@@ -330,10 +371,20 @@ class PlayerActivity : AppCompatActivity() {
         ui.removeCallbacks(tickProgress)
         playerView.player = null
         super.onStop()
+        val state = CastBus.session?.state
+        if (isFinishing && state != null && PlayerLaunchPolicy.shouldSurfacePlayer(state)) {
+            startActivity(Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val session = CastBus.session ?: return super.onKeyDown(keyCode, event)
+        if (isCurrentImage() && keyCode in setOf(
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO,
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+            )) return true
         if (oledDimmed) {
             wakeFromOledPauseDim()
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO) {
@@ -406,6 +457,7 @@ class PlayerActivity : AppCompatActivity() {
             backArmUntilMs = 0L
             cancelPendingSeek()
             session.stop()
+            finish()
             return
         }
         backArmUntilMs = now + BACK_CONFIRM_MS
@@ -989,6 +1041,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showOsdBars(persistent: Boolean) {
+        if (isCurrentImage()) return
         osdBarsShown = true
         topBar.animate().cancel()
         bottomBar.animate().cancel()
@@ -1001,6 +1054,15 @@ class PlayerActivity : AppCompatActivity() {
         if (!persistent) {
             ui.postDelayed(hideBars, BAR_TIMEOUT_MS)
         }
+    }
+
+    private fun hideOsdBarsImmediately() {
+        osdBarsShown = false
+        ui.removeCallbacks(hideBars)
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+        topBar.visibility = View.GONE
+        bottomBar.visibility = View.GONE
     }
 
     private fun hideOsdBarsAnimated() {

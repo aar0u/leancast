@@ -1,6 +1,8 @@
 package io.leancast.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -29,6 +32,9 @@ import io.leancast.domain.cast.PlaybackErrorClassifier
 import io.leancast.domain.cast.PlayerPort
 import io.leancast.domain.cast.TransportState
 import io.leancast.domain.upnp.MimeInference
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * [PlayerPort] backed by ExoPlayer. All player access is marshalled to the main
@@ -54,6 +60,10 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     @Volatile private var released = false
 
     private val main = Handler(Looper.getMainLooper())
+    private val imageExecutor = Executors.newSingleThreadExecutor()
+    private val imageRequest = AtomicLong()
+    @Volatile var currentImage: Bitmap? = null
+        private set
     @Volatile private var player: ExoPlayer? = null
     private val poller = object : Runnable {
         override fun run() {
@@ -69,6 +79,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     override fun prepareAndPlay(uri: String) {
         if (released) return
         val gen = session?.mediaGeneration() ?: 0L
+        val isImage = MimeInference.isImage(uri, session?.currentMetaData)
+        val request = imageRequest.incrementAndGet()
         latestRequestedGeneration = gen
         lastUri = uri
         // Clear previous item's cached metrics immediately so senders/OSD never
@@ -82,7 +94,58 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
             cancelPendingRetry()
             retryCountForGeneration = 0
             boundPlayerGeneration = gen
-            prepareSourceOnMain(uri)
+            currentImage = null
+            if (isImage) {
+                player?.stop()
+                prepareImage(uri, gen, request)
+            } else {
+                prepareSourceOnMain(uri)
+            }
+        }
+    }
+
+    private fun prepareImage(uri: String, generation: Long, request: Long) {
+        imageExecutor.execute {
+            try {
+                val source = dataSources().createDataSource()
+                val bytes = try {
+                    source.open(DataSpec(Uri.parse(uri)))
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val count = source.read(buffer, 0, buffer.size)
+                        if (count == -1) break
+                        require(output.size() + count <= MAX_IMAGE_BYTES) { "Image too large" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } finally {
+                    source.close()
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid image" }
+                var sample = 1
+                while (bounds.outWidth / sample > 3840 || bounds.outHeight / sample > 2160) {
+                    sample *= 2
+                }
+                val bitmap = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample },
+                ) ?: error("Cannot decode image")
+                main.post {
+                    if (!released && latestRequestedGeneration == generation && imageRequest.get() == request) {
+                        currentImage = bitmap
+                        session?.onPlayerPrepared(generation)
+                    }
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "Image load failed", error)
+                main.post {
+                    if (!released && latestRequestedGeneration == generation && imageRequest.get() == request) {
+                        session?.onPlayerError(generation, "IMAGE_LOAD_ERROR")
+                    }
+                }
+            }
         }
     }
 
@@ -130,8 +193,11 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     }
 
     override fun stop() {
+        imageRequest.incrementAndGet()
+        latestRequestedGeneration = -1L
         main.post {
             if (!released) {
+                currentImage = null
                 cancelPendingRetry()
                 retryCountForGeneration = 0
                 boundPlayerGeneration = -1L
@@ -147,6 +213,9 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
     fun release() {
         released = true
+        imageRequest.incrementAndGet()
+        imageExecutor.shutdownNow()
+        currentImage = null
         main.removeCallbacks(poller)
         main.post {
             main.removeCallbacks(poller)
@@ -381,6 +450,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
     companion object {
         private const val TAG = "LeanCastPlayer"
+        private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
         private const val POLL_MS = 500L
         private const val CONNECT_TIMEOUT_MS = 8_000
         private const val READ_TIMEOUT_MS = 8_000
