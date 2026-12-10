@@ -56,6 +56,8 @@ LeanCast 是**无原生库**的纯 Kotlin APK，`minSdk 21`（Android 5.0，2014
 
 ## 安装与使用
 
+Android phone sender: see [`phone/README.md`](phone/README.md) for casting local photos and videos.
+
 1. 从 [GitHub Releases](https://github.com/addozhang/leancast/releases/latest) 下载最新的 `LeanCast-<版本号>.apk`，无需自行编译。
 2. 在电视 / 盒子上允许安装未知来源应用，安装 APK 并打开 LeanCast。
 3. 确保手机和接收设备处于同一局域网，在视频 App 内点击 `[TV]`，选择 LeanCast。

@@ -25,8 +25,8 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Domain and app unit tests
-        run: ./gradlew :domain:test :app:testDebugUnitTest --no-daemon
+      - name: Domain, receiver and phone unit tests
+        run: ./gradlew :domain:test :app:testDebugUnitTest :phone:testDebugUnitTest --no-daemon
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon
@@ -36,3 +36,9 @@ jobs:
         with:
           name: leancast-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload phone APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: leancast-phone-debug-apk
+          path: phone/build/outputs/apk/debug/phone-debug.apk

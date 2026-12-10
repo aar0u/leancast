@@ -79,6 +79,8 @@ These are specific developer or community test reports, not guarantees for every
 
 ## Install & use
 
+For casting local photos and videos from Android phones, see [`phone/README.md`](phone/README.md).
+
 1. Download the latest `LeanCast-<version>.apk` from [GitHub Releases](https://github.com/addozhang/leancast/releases/latest); building from source is optional.
 2. Allow installation from unknown sources on your TV / box, install the APK, and open LeanCast.
 3. Connect your phone and receiver to the same LAN. Tap `[TV]` inside a video app and select LeanCast.

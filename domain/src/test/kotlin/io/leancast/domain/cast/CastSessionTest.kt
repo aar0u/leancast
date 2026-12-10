@@ -144,6 +144,28 @@ class CastSessionTest {
     }
 
     @Test
+    fun `natural end preserves completed time but manual stop and errors clear it`() {
+        session.setUri("http://x/v.mp4", null)
+        session.play()
+        session.onPlayerPrepared()
+        port.overrideDurationMs = 60_000
+        session.onPlayerEnded()
+        assertEquals(TransportState.STOPPED, session.state)
+        assertEquals(60_000L, session.positionMs())
+        assertEquals(60_000L, session.durationMs())
+        session.stop()
+        assertEquals(0L, session.positionMs())
+        assertEquals(0L, session.durationMs())
+        session.play()
+        session.onPlayerPrepared()
+        session.onPlayerEnded()
+        session.onPlayerError(reason = "decode failed")
+        assertEquals(0L, session.durationMs())
+        session.setUri("http://x/next.mp4", null)
+        assertEquals(0L, session.positionMs())
+    }
+
+    @Test
     fun `unprepared media reports zero position and duration`() {
         session.setUri("http://x/v.mp4", null)
         port.overridePositionMs = 9_999

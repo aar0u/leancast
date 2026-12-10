@@ -15,9 +15,12 @@ object UpnpTime {
         return hours * 3_600_000 + minutes * 60_000 + seconds * 1_000 + (fractionSeconds * 1_000).toLong()
     }
 
-    /** Renders milliseconds as `H:MM:SS`, truncating sub-second remainder. */
+    /** Renders milliseconds as `H:MM:SS`, with fractional seconds when needed. */
     fun renderMsToHms(ms: Long): String {
-        val total = (ms.coerceAtLeast(0)) / 1000
-        return "%d:%02d:%02d".format(java.util.Locale.US, total / 3600, (total % 3600) / 60, total % 60)
+        val value = ms.coerceAtLeast(0)
+        val total = value / 1000
+        val clock = "%d:%02d:%02d".format(java.util.Locale.US, total / 3600, (total % 3600) / 60, total % 60)
+        return if (value % 1000 == 0L) clock
+            else clock + ".%03d".format(java.util.Locale.US, value % 1000)
     }
 }

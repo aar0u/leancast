@@ -41,6 +41,9 @@ class SoapResponsesTest {
         // metadata must be XML-escaped inside the response envelope
         assertTrue(xml.contains("&lt;DIDL-Lite&gt;"))
         assertTrue(xml.contains("<TrackURI>http://x/v.m3u8</TrackURI>"))
+        val shortTrack = SoapResponses.getPositionInfo(1, 500L, 500L, null, "http://x/short.mp4")
+        assertTrue(shortTrack.contains("<TrackDuration>0:00:00.500</TrackDuration>"))
+        assertTrue(shortTrack.contains("<RelTime>0:00:00.500</RelTime>"))
     }
 
     @Test

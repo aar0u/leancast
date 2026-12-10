@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "leancast"
 include(":domain")
 include(":app")
+include(":phone")

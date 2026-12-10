@@ -28,8 +28,11 @@ class UpnpTimeTest {
     }
 
     @Test
-    fun `render truncates sub-second remainder`() {
-        assertEquals("0:01:30", UpnpTime.renderMsToHms(90_500L))
+    fun `render preserves fractional seconds including sub-second tracks`() {
+        assertEquals("0:01:30.500", UpnpTime.renderMsToHms(90_500L))
+        assertEquals("0:00:00.500", UpnpTime.renderMsToHms(500L))
+        assertEquals("0:00:00.001", UpnpTime.renderMsToHms(1L))
+        assertEquals("0:00:00", UpnpTime.renderMsToHms(-1L))
     }
 
     @Test
@@ -47,6 +50,7 @@ class UpnpTimeTest {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
             assertEquals("1:31:32", UpnpTime.renderMsToHms(5_492_000L))
             assertEquals("0:00:00", UpnpTime.renderMsToHms(0L))
+            assertEquals("0:00:00.500", UpnpTime.renderMsToHms(500L))
         } finally {
             java.util.Locale.setDefault(previous)
         }
