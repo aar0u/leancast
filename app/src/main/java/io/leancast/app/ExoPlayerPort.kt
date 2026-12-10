@@ -61,6 +61,8 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     /** Number of automatic startup retries already scheduled for [boundPlayerGeneration]. */
     private var retryCountForGeneration: Int = 0
     private var pendingRetry: Runnable? = null
+    private var videoOutputReady = false
+    private var pendingSourceUri: String? = null
     @Volatile private var released = false
 
     private val main = Handler(Looper.getMainLooper())
@@ -79,7 +81,16 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
         }
     }
 
-    val currentPlayer: Player? get() = player
+    val currentPlayer: Player? get() = if (released) null else obtain()
+
+    fun setVideoOutputReady(ready: Boolean) {
+        videoOutputReady = ready
+        if (released || !ready) return
+        val uri = pendingSourceUri ?: return
+        pendingSourceUri = null
+        if (boundPlayerGeneration != latestRequestedGeneration) return
+        prepareSourceOnMain(uri)
+    }
 
     override fun prepareAndPlay(uri: String) {
         if (released) return
@@ -99,6 +110,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
             cancelPendingRetry()
             retryCountForGeneration = 0
             boundPlayerGeneration = gen
+            pendingSourceUri = null
             currentImage = null
             if (isImage) {
                 player?.stop()
@@ -183,6 +195,11 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
     }
 
     private fun prepareSourceOnMain(uri: String) {
+        // A placeholder-to-real-surface switch preceded the reproduced postprocessor stall.
+        if (!videoOutputReady) {
+            pendingSourceUri = uri
+            return
+        }
         val p = obtain()
         val mime = MimeInference.guessMimeType(uri)
         Log.i(TAG, "prepare gen=$boundPlayerGeneration mime=${mime ?: "auto"} uri=$uri")
@@ -230,6 +247,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
         latestRequestedGeneration = -1L
         main.post {
             if (!released) {
+                pendingSourceUri = null
                 currentImage = null
                 cancelPendingRetry()
                 retryCountForGeneration = 0
@@ -246,6 +264,7 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
 
     fun release() {
         released = true
+        pendingSourceUri = null
         imageRequest.incrementAndGet()
         imageExecutor.shutdownNow()
         currentImage = null
@@ -399,6 +418,23 @@ class ExoPlayerPort(private val context: Context) : PlayerPort {
                     }
                 })
                 p.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        Log.i(TAG, "video decoder init name=$decoderName gen=$boundPlayerGeneration")
+                    }
+
+                    override fun onRenderedFirstFrame(
+                        eventTime: AnalyticsListener.EventTime,
+                        output: Any,
+                        renderTimeMs: Long,
+                    ) {
+                        Log.i(TAG, "video first frame gen=$boundPlayerGeneration")
+                    }
+
                     override fun onAudioDecoderInitialized(
                         eventTime: AnalyticsListener.EventTime,
                         decoderName: String,

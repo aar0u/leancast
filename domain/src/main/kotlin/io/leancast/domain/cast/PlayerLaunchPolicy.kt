@@ -5,6 +5,13 @@ package io.leancast.domain.cast
  * player activity in response to transport state transitions.
  */
 object PlayerLaunchPolicy {
+    fun finishDelayMs(state: TransportState?, completedDurationMs: Long = 0L): Long? = when (state) {
+        null -> 0L
+        TransportState.NO_MEDIA_PRESENT -> 1500L
+        // Senders polling every three seconds need time to load the next item without losing the surface.
+        TransportState.STOPPED -> if (completedDurationMs > 0L) 6000L else 0L
+        else -> null
+    }
 
     /**
      * Returns true when transitioning to [state] should bring the player
