@@ -15,6 +15,8 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -28,6 +30,7 @@ import androidx.media3.ui.PlayerView
 import io.leancast.domain.cast.CastSession
 import io.leancast.domain.cast.OsdFormatter
 import io.leancast.domain.cast.PendingSeekTracker
+import io.leancast.domain.cast.PlayerLaunchPolicy
 import io.leancast.domain.cast.SeekStepPolicy
 import io.leancast.domain.cast.TransportState
 import io.leancast.domain.upnp.MimeInference
@@ -138,7 +141,7 @@ class PlayerActivity : AppCompatActivity() {
     /** Leaves the player only if no new cast materialised within the grace window. */
     private val finishIfStillIdle = Runnable {
         when (CastBus.session?.state) {
-            null, TransportState.NO_MEDIA_PRESENT -> finish()
+            null, TransportState.NO_MEDIA_PRESENT, TransportState.STOPPED -> finish()
             else -> Unit
         }
     }
@@ -157,6 +160,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyTransportState(state: TransportState?, fromLiveTransition: Boolean) {
+        if (isFinishing || isDestroyed) return
         val isImage = isCurrentImage()
         val image = CastBus.port?.currentImage
         if (isImage) {
@@ -174,13 +178,10 @@ class PlayerActivity : AppCompatActivity() {
             // A sender switching source does SetAVTransportURI + Play back to
             // back, so NO_MEDIA_PRESENT is transient. Finishing straight away
             // tore this activity down while audio kept playing.
-            null, TransportState.STOPPED -> {
+            null, TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT -> {
                 cancelPendingSeek()
-                finish()
-            }
-            TransportState.NO_MEDIA_PRESENT -> {
-                cancelPendingSeek()
-                scheduleIdleFinish()
+                val delay = PlayerLaunchPolicy.finishDelayMs(state, CastBus.session?.durationMs() ?: 0L) ?: return
+                if (delay == 0L) finish() else scheduleIdleFinish(delay)
             }
             TransportState.PAUSED_PLAYBACK -> {
                 ui.removeCallbacks(finishIfStillIdle)
@@ -271,6 +272,15 @@ class PlayerActivity : AppCompatActivity() {
             isFocusable = false
         }
         root.addView(playerView)
+        (playerView.videoSurfaceView as? SurfaceView)?.holder?.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                attachPlayerIfMissing()
+            }
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                CastBus.port?.setVideoOutputReady(false)
+            }
+        })
         imageView = ImageView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -348,15 +358,18 @@ class PlayerActivity : AppCompatActivity() {
      * error). Re-attach whenever we notice the mismatch.
      */
     private fun attachPlayerIfMissing() {
+        if (isFinishing || isDestroyed) return
         if (playerView.player == null) {
             playerView.player = CastBus.port?.currentPlayer
         }
+        val surface = (playerView.videoSurfaceView as? SurfaceView)?.holder?.surface
+        CastBus.port?.setVideoOutputReady(playerView.player != null && surface?.isValid == true)
     }
 
     /** Defers the teardown so an immediate re-cast can keep this activity alive. */
-    private fun scheduleIdleFinish() {
+    private fun scheduleIdleFinish(delayMs: Long) {
         ui.removeCallbacks(finishIfStillIdle)
-        ui.postDelayed(finishIfStillIdle, SWITCH_GRACE_MS)
+        ui.postDelayed(finishIfStillIdle, delayMs)
     }
 
     override fun onStop() {
@@ -364,6 +377,7 @@ class PlayerActivity : AppCompatActivity() {
         flushPendingSeekNow()
         cancelOledPauseDim()
         ui.removeCallbacks(tickProgress)
+        CastBus.port?.setVideoOutputReady(false)
         playerView.player = null
         super.onStop()
     }
@@ -1175,7 +1189,5 @@ class PlayerActivity : AppCompatActivity() {
         private const val OLED_DIM_ALPHA = 0.35f
         private const val VOLUME_BAR_HEIGHT_DP = 96
 
-        /** How long NO_MEDIA_PRESENT must persist before the player screen exits. */
-        private const val SWITCH_GRACE_MS = 1_500L
     }
 }
