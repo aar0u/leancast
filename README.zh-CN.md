@@ -58,7 +58,7 @@ LeanCast 是**无原生库**的纯 Kotlin APK，`minSdk 21`（Android 5.0，2014
 
 Android phone sender: see [`phone/README.md`](phone/README.md) for casting local photos and videos.
 
-1. 从 [GitHub Releases](https://github.com/addozhang/leancast/releases/latest) 下载最新的 `LeanCast-<版本号>.apk`，无需自行编译。
+1. 从 [滚动发布页](https://github.com/addozhang/leancast/releases/tag/rolling) 下载 `LeanCast.apk`，无需自行编译。
 2. 在电视 / 盒子上允许安装未知来源应用，安装 APK 并打开 LeanCast。
 3. 确保手机和接收设备处于同一局域网，在视频 App 内点击 `[TV]`，选择 LeanCast。
 
@@ -82,7 +82,7 @@ Android phone sender: see [`phone/README.md`](phone/README.md) for casting local
 
 ```bash
 adb connect <TV-IP>:5555
-adb install -r LeanCast-<版本号>.apk
+adb install -r LeanCast.apk
 adb shell am start -n app.solocraft.leancast/io.leancast.app.MainActivity
 ```
 
@@ -134,21 +134,11 @@ python3 tools/e2e_control_point.py http://<局域网主机>/video.mp4
 
 ## 版本发布与 CI
 
-仓库内置两个 GitHub Actions 工作流：
+`.github/workflows/release.yml` 在 PR、推送到 `main` 或手动运行时执行单元测试并构建两个 debug APK。默认分支的最新提交构建成功后会更新同一个 `rolling` Release，提供 `LeanCast.apk`（电视端）和 `LeanCast-phone.apk`（手机端）。两个 APK 的版本都会从上次发布递增，基础版本定义在 `versions.properties`。PR 不会发布。
 
-- **CI**（`.github/workflows/ci.yml`）— 每次 push 到 `main` 和每个 PR 自动运行 domain 单元测试 + debug 构建，并上传 debug APK 产物。
-- **Release**（`.github/workflows/release.yml`）— 推送 `v*` 标签（或手动 workflow_dispatch）触发：构建 release APK、运行单元测试、创建带自动变更说明的 GitHub Release，并附上 `LeanCast-<版本号>.apk`。
+### 本地电视端签名
 
-发布新版本：
-
-```bash
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-### 发布签名
-
-默认情况下 release APK 回退使用 debug keystore（个人安装足够）。如需跨版本稳定的发布签名，请在仓库中配置以下 Secrets（**Settings → Secrets and variables → Actions**）：
+滚动发布使用 debug APK。如需单独构建签名后的电视端 APK，在执行 `./gradlew :app:assembleRelease` 前设置以下环境变量：
 
 | Secret | 值 |
 | :--- | :--- |
@@ -157,7 +147,7 @@ git push origin v0.2.0
 | `KEY_ALIAS` | key 别名 |
 | `KEY_PASSWORD` | key 密码 |
 
-工作流会把 keystore 解码为 `ci-release.keystore`（已被 git 忽略）并用其签名。生成 keystore：
+Gradle 会把 keystore 解码为 `ci-release.keystore`（已被 git 忽略）并用它签名。生成 keystore：
 
 ```bash
 keytool -genkeypair -v -keystore release.keystore -alias leancast \

@@ -81,7 +81,7 @@ These are specific developer or community test reports, not guarantees for every
 
 For casting local photos and videos from Android phones, see [`phone/README.md`](phone/README.md).
 
-1. Download the latest `LeanCast-<version>.apk` from [GitHub Releases](https://github.com/addozhang/leancast/releases/latest); building from source is optional.
+1. Download `LeanCast.apk` from the [rolling release](https://github.com/addozhang/leancast/releases/tag/rolling); building from source is optional.
 2. Allow installation from unknown sources on your TV / box, install the APK, and open LeanCast.
 3. Connect your phone and receiver to the same LAN. Tap `[TV]` inside a video app and select LeanCast.
 
@@ -105,7 +105,7 @@ Enable network debugging on the receiver, then run on your computer (use the por
 
 ```bash
 adb connect <TV-IP>:5555
-adb install -r LeanCast-<version>.apk
+adb install -r LeanCast.apk
 adb shell am start -n app.solocraft.leancast/io.leancast.app.MainActivity
 ```
 
@@ -158,27 +158,17 @@ python3 tools/e2e_control_point.py http://<lan-host>/video.mp4
 
 ## Releases & CI
 
-Two GitHub Actions workflows ship with the repo:
+The Android CI and rolling release workflow (`.github/workflows/release.yml`)
+runs unit tests and builds both debug APKs on pull requests, pushes to `main`,
+and manual runs. Successful builds of the current default branch update the
+`rolling` release in place with `LeanCast.apk` (TV) and `LeanCast-phone.apk`
+(phone). Both APK versions advance from the last published build, using
+`versions.properties` as the baseline. Pull requests never publish.
 
-- **CI** (`.github/workflows/ci.yml`) — runs domain unit tests + debug build on
-  every push to `main` and every PR; uploads the debug APK as an artifact.
-- **Release** (`.github/workflows/release.yml`) — triggered by pushing a `v*`
-  tag (or manually via *workflow_dispatch*). Builds the release APK, runs the
-  unit tests, creates a GitHub Release with auto-generated notes, and attaches
-  `LeanCast-<version>.apk`.
+### Signing a local TV release build
 
-To publish a release:
-
-```bash
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-### Release signing
-
-By default the release APK falls back to the debug keystore (fine for personal
-sideloading). For a stable release signature across builds, add these
-repository secrets (**Settings → Secrets and variables → Actions**):
+The rolling workflow publishes debug APKs. For a separately signed TV build,
+set these environment variables before running `./gradlew :app:assembleRelease`:
 
 | Secret | Value |
 | :--- | :--- |
@@ -187,8 +177,8 @@ repository secrets (**Settings → Secrets and variables → Actions**):
 | `KEY_ALIAS` | Key alias |
 | `KEY_PASSWORD` | Key password |
 
-The workflow decodes the keystore to `ci-release.keystore` (git-ignored) and
-signs with it. Generate a keystore once with:
+Gradle decodes the keystore to `ci-release.keystore` (git-ignored) and signs
+with it. Generate a keystore once with:
 
 ```bash
 keytool -genkeypair -v -keystore release.keystore -alias leancast \

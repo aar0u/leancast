@@ -1,24 +1,26 @@
-name: Release
+name: Android CI and rolling release
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - "v*"
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -32,34 +34,74 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Build and name APKs
+      - name: Allocate rolling APK versions
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ./gradlew :domain:test :app:testDebugUnitTest :phone:testDebugUnitTest :app:assembleDebug :phone:assembleDebug --no-daemon
-          python3 - <<'PY'
-          import json
-          import shutil
-          from pathlib import Path
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == "rolling") | .body // ""' \
+            | python3 tools/rolling_version.py versions.properties >> "$GITHUB_ENV"
 
-          for module, name in (("app", "LeanCast"), ("phone", "LeanCast-phone")):
-              directory = Path(module) / "build/outputs/apk/debug"
-              metadata = json.loads((directory / "output-metadata.json").read_text())
-              assert len(metadata["elements"]) == 1, f"Expected one APK for {module}"
-              artifact = metadata["elements"][0]
-              shutil.copyfile(
-                  directory / artifact["outputFile"],
-                  Path(f'{name}-{artifact["versionName"]}.apk'),
-              )
-          PY
+      - name: Test and build APKs
+        run: ./gradlew :domain:test :app:testDebugUnitTest :phone:testDebugUnitTest :app:assembleDebug :phone:assembleDebug --no-daemon
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: build-${{ github.run_id }}-${{ github.run_attempt }}
-          target_commitish: ${{ github.sha }}
-          name: LeanCast build ${{ github.run_number }}
-          generate_release_notes: true
-          prerelease: false
-          files: |
-            LeanCast-[0-9]*.apk
-            LeanCast-phone-[0-9]*.apk
-          fail_on_unmatched_files: true
+          name: leancast-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/output-metadata.json
+            phone/build/outputs/apk/debug/phone-debug.apk
+            phone/build/outputs/apk/debug/output-metadata.json
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: leancast-apks
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo 'A newer commit is on the default branch; skipping publication.'
+            exit 0
+          fi
+
+          cp app/build/outputs/apk/debug/app-debug.apk LeanCast.apk
+          cp phone/build/outputs/apk/debug/phone-debug.apk LeanCast-phone.apk
+          assets=(LeanCast.apk LeanCast-phone.apk)
+          tv_version=$(jq -er '.elements[] | select(.outputFile == "app-debug.apk") | .versionName | strings | select(length > 0)' \
+            app/build/outputs/apk/debug/output-metadata.json)
+          phone_version=$(jq -er '.elements[] | select(.outputFile == "phone-debug.apk") | .versionName | strings | select(length > 0)' \
+            phone/build/outputs/apk/debug/output-metadata.json)
+          tv_code=$(jq -er '.elements[] | select(.outputFile == "app-debug.apk") | .versionCode | numbers' \
+            app/build/outputs/apk/debug/output-metadata.json)
+          phone_code=$(jq -er '.elements[] | select(.outputFile == "phone-debug.apk") | .versionCode | numbers' \
+            phone/build/outputs/apk/debug/output-metadata.json)
+          title="LeanCast TV v$tv_version / Phone v$phone_version"
+          notes=$(printf 'TV: v%s (versionCode %s)\nPhone: v%s (versionCode %s)\n\nSource: https://github.com/%s/commit/%s\n' \
+            "$tv_version" "$tv_code" "$phone_version" "$phone_code" "$GITHUB_REPOSITORY" "$GITHUB_SHA")
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == "rolling") | .tag_name')
+          if [[ $existing == rolling ]]; then
+            gh release upload rolling "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/rolling" -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit rolling --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" --latest
+          else
+            gh release create rolling "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$title" --notes "$notes" --latest
+          fi

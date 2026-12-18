@@ -44,6 +44,7 @@ class CastService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val commands = Executors.newSingleThreadExecutor()
     private lateinit var client: DlnaClient
+    private val preferences by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private lateinit var wakeLock: PowerManager.WakeLock
     @Volatile private var server: MediaServer? = null
     private val resources = Any()
@@ -91,9 +92,12 @@ class CastService : Service() {
                                 releaseLostSession()
                             } else handleAutoState(transportState, current, duration)
                         }
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
                         main.post {
-                            if (version == generation && !stopping) {
+                            if (destroyed || version != generation || state.busy || !state.active || stopping) return@post
+                            if (error is RendererConnectionException) {
+                                connectionLost()
+                            } else {
                                 finishAuto(if (state.autoPlay) "无法读取电视状态，自动播放已关闭，请检查 Wi-Fi"
                                     else "暂时无法读取电视状态，请检查 Wi-Fi")
                             }
@@ -116,6 +120,12 @@ class CastService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("cast", "局域网投屏", NotificationManager.IMPORTANCE_LOW)
         )
+        preferences.getString("control", null)?.let { url ->
+            runCatching { CastProtocol.lanUrl(url) }.onSuccess {
+                select(Renderer(preferences.getString("device", "电视").orEmpty(), url, CastProtocol.AV_TRANSPORT,
+                    descriptionUrl = preferences.getString("description", null)))
+            }
+        }
         main.postDelayed(poll, 3000)
     }
 
@@ -133,6 +143,8 @@ class CastService : Service() {
             update(state.copy(message = "请先停止当前投屏，再切换电视"))
             return
         }
+        preferences.edit().putString("control", renderer.controlUrl).putString("device", renderer.name)
+            .putString("description", renderer.descriptionUrl).apply()
         update(state.copy(renderer = renderer, message = "已选择 ${renderer.name}"))
     }
 
@@ -230,11 +242,16 @@ class CastService : Service() {
                 server?.close()
                 server = null
                 main.post {
-                    cancelAutoTimer()
-                    activeUrl = null
-                    endForeground()
-                    update(state.copy(busy = false, active = false, playing = false, autoPlay = false,
-                        message = if (stopping) "已停止投屏" else error.message ?: "投屏失败，请重试"))
+                    if (destroyed || version != generation) return@post
+                    if (error is RendererConnectionException) {
+                        connectionLost()
+                    } else {
+                        cancelAutoTimer()
+                        activeUrl = null
+                        endForeground()
+                        update(state.copy(busy = false, active = false, playing = false, autoPlay = false,
+                            message = if (stopping) "已停止投屏" else error.message ?: "投屏失败，请重试"))
+                    }
                 }
             }
         }
@@ -299,7 +316,24 @@ class CastService : Service() {
         }
     }
 
+    private fun forgetRenderer() {
+        preferences.edit().remove("control").remove("device").remove("description").apply()
+    }
+
+    private fun connectionLost() {
+        forgetRenderer()
+        cancelAutoTimer()
+        generation++
+        server?.close()
+        server = null
+        activeUrl = null
+        remoteState = "STOPPED"
+        endForeground()
+        update(CastState(message = "无法连接电视，请检查网络后重新连接"))
+    }
+
     fun disconnect() {
+        forgetRenderer()
         disconnectRequested = true
         stop()
     }
@@ -333,12 +367,21 @@ class CastService : Service() {
     private fun command(block: () -> Unit) {
         update(state.copy(busy = true))
         commands.execute {
-            try { block() } catch (error: Exception) {
-                main.post { update(state.copy(message = error.message ?: "操作失败，请重试")) }
-            } finally {
-                main.post {
+            val error = try {
+                block()
+                null
+            } catch (error: Exception) {
+                error
+            }
+            main.post {
+                if (destroyed) return@post
+                if (error is RendererConnectionException) {
+                    stopping = false
+                    connectionLost()
+                } else {
                     if (!state.active) stopping = false
-                    update(state.copy(busy = false))
+                    update(state.copy(busy = false,
+                        message = if (error == null) state.message else error.message ?: "操作失败，请重试"))
                 }
             }
         }

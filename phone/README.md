@@ -27,13 +27,15 @@ discard unsent selections; active playback continues when the app is backgrounde
 This does not cancel an image transfer that has already started.
 
 If discovery is blocked, choose **输入地址** in the device dialog and enter the IP
-and port displayed on the TV, for example `192.168.1.20:49152`.
+and port displayed on the TV, for example `192.168.1.20:49152`. For a third-party
+receiver with a different description path, enter its full device description URL.
 
 The album overview lists media directories by item count, with the newest media
 as each cover. Back returns to the current media without changing TV playback.
 The overflow menu provides refresh, media permission management, manual TV address
 entry, and **打开其他目录…** for directories outside the indexed media library.
-The last selected receiver and media source are remembered.
+**电视地址** shows the selected receiver and pre-fills its saved device description
+URL. The last selected receiver and media source are remembered.
 
 Automatic playback is off by default. Enable it in the bottom bar to display each
 photo for five seconds after the TV reports it as playing, then advance. Videos

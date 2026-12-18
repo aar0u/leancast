@@ -4,7 +4,12 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
 
-data class Renderer(val name: String, val controlUrl: String, val service: String)
+data class Renderer(
+    val name: String,
+    val controlUrl: String,
+    val service: String,
+    val descriptionUrl: String? = null,
+)
 
 object CastProtocol {
     private val clockTime = Regex("\\d+:[0-5]\\d:[0-5]\\d(?:\\.\\d+)?")
