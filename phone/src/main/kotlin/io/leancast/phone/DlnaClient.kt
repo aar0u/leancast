@@ -4,22 +4,34 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import java.io.IOException
 import java.io.StringReader
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 
+internal data class DiscoveryResult(
+    val devices: List<Renderer>,
+    val receivedPackets: Int,
+    val acceptedLocations: Int,
+    val downloadedDescriptions: Int,
+)
+
+class RendererConnectionException(cause: IOException) : IOException(cause)
+
 class DlnaClient(private val context: Context) {
-    fun discover(): List<Renderer> {
+    internal fun discover(): DiscoveryResult {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val lock = wifi.createMulticastLock("leancast-phone-discovery").apply {
             setReferenceCounted(false)
             acquire()
         }
         try {
-            val locations = linkedSetOf<String>()
+            val locations = linkedMapOf<String, URI>()
+            var receivedPackets = 0
             DatagramSocket().use { socket ->
                 socket.soTimeout = 700
                 val query = CastProtocol.SEARCH.toByteArray(Charsets.US_ASCII)
@@ -31,9 +43,10 @@ class DlnaClient(private val context: Context) {
                     val packet = DatagramPacket(ByteArray(8192), 8192)
                     try {
                         socket.receive(packet)
+                        receivedPackets++
                         CastProtocol.location(String(packet.data, 0, packet.length, Charsets.UTF_8))?.let { value ->
                             val uri = CastProtocol.lanUrl(value)
-                            if (uri.host == packet.address.hostAddress) locations.add(value)
+                            if (uri.host == packet.address.hostAddress) locations.putIfAbsent(value, uri)
                         }
                     } catch (_: java.net.SocketTimeoutException) {
                     } catch (_: IllegalArgumentException) {
@@ -41,8 +54,15 @@ class DlnaClient(private val context: Context) {
                     }
                 }
             }
-            return locations.mapNotNull { runCatching { describe(it) }.getOrNull() }
-                .distinctBy { it.controlUrl }.sortedBy { it.name }
+            var downloadedDescriptions = 0
+            val devices = locations.values.mapNotNull { location ->
+                runCatching {
+                    val xml = request(location.toString())
+                    downloadedDescriptions++
+                    describe(location, xml)
+                }.getOrNull()
+            }.distinctBy { it.controlUrl }.sortedBy { it.name }
+            return DiscoveryResult(devices, receivedPackets, locations.size, downloadedDescriptions)
         } finally {
             lock.release()
         }
@@ -50,7 +70,10 @@ class DlnaClient(private val context: Context) {
 
     fun describe(location: String): Renderer {
         val base = CastProtocol.lanUrl(location)
-        val xml = request(base.toString())
+        return describe(base, request(base.toString()))
+    }
+
+    private fun describe(base: URI, xml: String): Renderer {
         val parser = parser(xml)
         var name = "电视"
         var service = ""
@@ -77,8 +100,11 @@ class DlnaClient(private val context: Context) {
         return Renderer(name.take(100), endpoint.toString(), found.first)
     }
 
-    fun action(renderer: Renderer, action: String, args: Map<String, String> = emptyMap()): String =
+    fun action(renderer: Renderer, action: String, args: Map<String, String> = emptyMap()): String = try {
         request(renderer.controlUrl, action, renderer.service, linkedMapOf("InstanceID" to "0") + args)
+    } catch (error: IOException) {
+        throw RendererConnectionException(error)
+    }
 
     fun value(xml: String, tag: String): String? {
         val parser = parser(xml)

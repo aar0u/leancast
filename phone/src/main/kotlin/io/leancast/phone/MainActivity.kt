@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -85,19 +86,18 @@ class MainActivity : Activity() {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val connected = (binder as CastService.LocalBinder).service
             service = connected
-            if (connected.state.renderer == null) {
-                preferences.getString("control", null)?.let { url ->
-                    runCatching { CastProtocol.lanUrl(url) }.onSuccess {
-                        connected.select(Renderer(preferences.getString("device", "电视").orEmpty(),
-                            url, CastProtocol.AV_TRANSPORT))
-                    }
-                }
+            var renderer = connected.state.renderer
+            connected.listener = {
+                if (renderer != null && it.renderer == null) clearPendingCast()
+                renderer = it.renderer
+                renderState(it)
+                pruneFolderGrants()
             }
-            connected.listener = { renderState(it); pruneFolderGrants() }
         }
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
-            status.text = "投屏服务已断开，请重新打开应用"
+            clearPendingCast()
+            renderState(CastState(message = "投屏服务已断开，请重新打开应用"))
         }
     }
 
@@ -195,6 +195,7 @@ class MainActivity : Activity() {
                 setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_cast, 0, 0, 0)
                 compoundDrawablePadding = dp(6)
             }
+            renderDevice()
             addView(device, LinearLayout.LayoutParams(-2, dp(48)))
             addView(button("⋮") { menu(it) }.apply { contentDescription = "更多选项" },
                 LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -701,6 +702,9 @@ class MainActivity : Activity() {
         device.text = if (scanning) "查找中…" else state.renderer?.name ?: "连接电视"
         device.isEnabled = !scanning
         device.alpha = if (scanning) 0.5f else 1f
+        val color = if (!scanning && state.renderer != null) blue else muted
+        device.setTextColor(color)
+        device.compoundDrawableTintList = ColorStateList.valueOf(color)
         device.contentDescription = if (scanning) "正在查找电视"
             else state.renderer?.let { "投屏设备：${it.name}，点击更换" } ?: "连接电视"
         device.maxWidth = dp(160)
@@ -711,9 +715,7 @@ class MainActivity : Activity() {
     private fun select(renderer: Renderer) {
         val connected = service ?: return
         connected.select(renderer)
-        if (connected.state.renderer != renderer) return
-        preferences.edit().putString("control", renderer.controlUrl).putString("device", renderer.name).apply()
-        if (pendingItem != null) castPending()
+        if (connected.state.renderer == renderer && pendingItem != null) castPending()
     }
 
     private fun discover() {
@@ -726,12 +728,21 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 scanning = false
                 renderDevice()
-                val devices = result.getOrNull().orEmpty()
+                val discovery = result.getOrNull()
+                val devices = discovery?.devices.orEmpty()
                 val builder = AlertDialog.Builder(this).setTitle("连接电视")
                     .setNeutralButton("输入地址") { _, _ -> manualDevice() }
                     .setNegativeButton("取消") { _, _ -> clearPendingCast(); adapter.select(null) }
-                if (devices.isEmpty()) {
-                    builder.setMessage(result.exceptionOrNull()?.message ?: "没有找到电视。请确认电视已打开接收端，并与手机连接同一个 Wi-Fi。")
+                if (discovery == null) {
+                    val detail = result.exceptionOrNull()?.localizedMessage
+                    builder.setMessage(if (detail.isNullOrBlank()) "扫描失败，请重试。" else "扫描失败：$detail")
+                } else if (devices.isEmpty()) {
+                    builder.setMessage(
+                        "没有找到电视。请确认电视已打开接收端，并与手机连接同一个 Wi-Fi。\n\n" +
+                            "收到 UDP 包：${discovery.receivedPackets}\n" +
+                            "通过校验的设备地址：${discovery.acceptedLocations}\n" +
+                            "成功下载的设备描述：${discovery.downloadedDescriptions}",
+                    )
                 } else {
                     builder.setItems(devices.map { "${it.name}\n${java.net.URI(it.controlUrl).host}" }.toTypedArray()) { _, index ->
                         select(devices[index])
@@ -785,7 +796,6 @@ class MainActivity : Activity() {
             menu.add("电视地址").setOnMenuItemClickListener { manualDevice(); true }
             if (service?.state?.renderer != null) menu.add("断开电视").setOnMenuItemClickListener {
                 clearPendingCast()
-                preferences.edit().remove("control").remove("device").apply()
                 service?.disconnect()
                 true
             }
