@@ -138,7 +138,7 @@ python3 tools/e2e_control_point.py http://<局域网主机>/video.mp4
 
 ### 本地电视端签名
 
-滚动发布使用 debug APK。如需单独构建签名后的电视端 APK，在执行 `./gradlew :app:assembleRelease` 前设置以下环境变量：
+滚动发布使用 debug 构建，并用 Actions secret `SIGNING_KEY` 签名，其值为 JSON：`{"keystore":"<PKCS#12 密钥库的 Base64>","password":"<密码>"}`。密钥库应只有一个密钥，且与密钥库使用同一密码。如需在本地构建签名后的电视端 APK，在执行 `./gradlew :app:assembleRelease` 前设置以下环境变量：
 
 | Secret | 值 |
 | :--- | :--- |

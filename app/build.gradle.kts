@@ -1,14 +1,12 @@
 import java.util.Base64
-import java.util.Properties
 
 plugins {
     id("com.android.application")
     kotlin("android")
 }
 
-val versions = Properties().apply {
-    rootProject.file("versions.properties").inputStream().use { load(it) }
-}
+// CI injects these from the pushed git tag (v1.2.3 -> VERSION_NAME=1.2.3, VERSION_CODE=<run#>).
+// The fallbacks track the latest release so local builds report the same version.
 val ciVersionName: String? = System.getenv("VERSION_NAME")
 val ciVersionCode: Int? = System.getenv("VERSION_CODE")?.toIntOrNull()
 val keystoreB64: String? = System.getenv("KEYSTORE_BASE64")
@@ -21,8 +19,8 @@ android {
         applicationId = "app.solocraft.leancast"
         minSdk = 21
         targetSdk = 28
-        versionCode = ciVersionCode ?: versions.getProperty("tv.versionCode").toInt()
-        versionName = ciVersionName ?: versions.getProperty("tv.versionName")
+        versionCode = ciVersionCode ?: 19
+        versionName = ciVersionName ?: "0.3.7"
     }
 
     signingConfigs {

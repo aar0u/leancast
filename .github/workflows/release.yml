@@ -70,6 +70,26 @@ jobs:
         with:
           name: leancast-apks
 
+      - name: Sign and verify APKs
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY:?Missing SIGNING_KEY secret}"
+          KEY_STORE_PASSWORD=$(jq -er '.password | strings | select(length > 0)' <<< "$SIGNING_KEY")
+          export KEY_STORE_PASSWORD
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          jq -er '.keystore | strings | select(length > 0)' <<< "$SIGNING_KEY" | base64 --decode > "$work/signing.keystore"
+          apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          sign() {
+            "$apksigner" sign --ks "$work/signing.keystore" \
+              --ks-pass env:KEY_STORE_PASSWORD --key-pass env:KEY_STORE_PASSWORD --out "$2" "$1"
+            "$apksigner" verify "$2"
+          }
+          sign app/build/outputs/apk/debug/app-debug.apk LeanCast.apk
+          sign phone/build/outputs/apk/debug/phone-debug.apk LeanCast-phone.apk
+
       - name: Publish rolling release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,8 +101,6 @@ jobs:
             exit 0
           fi
 
-          cp app/build/outputs/apk/debug/app-debug.apk LeanCast.apk
-          cp phone/build/outputs/apk/debug/phone-debug.apk LeanCast-phone.apk
           assets=(LeanCast.apk LeanCast-phone.apk)
           tv_version=$(jq -er '.elements[] | select(.outputFile == "app-debug.apk") | .versionName | strings | select(length > 0)' \
             app/build/outputs/apk/debug/output-metadata.json)

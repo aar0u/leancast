@@ -167,7 +167,9 @@ and manual runs. Successful builds of the current default branch update the
 
 ### Signing a local TV release build
 
-The rolling workflow publishes debug APKs. For a separately signed TV build,
+The rolling workflow publishes debug builds signed with the `SIGNING_KEY` Actions
+secret, a JSON object: `{"keystore":"<Base64 PKCS#12 keystore>","password":"<password>"}`.
+The keystore must hold one key that uses the same password. For a local TV build,
 set these environment variables before running `./gradlew :app:assembleRelease`:
 
 | Secret | Value |
